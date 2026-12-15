@@ -1,0 +1,10 @@
+{
+  "id": "paseo-ack-dot",
+  "name": "미확인 완료 표시",
+  "description": "에이전트 작업 완료 표시를 사용자가 직접 확인할 때까지 유지합니다",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.3",
+    "app": ">0.19.2"
+  }
+}

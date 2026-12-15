@@ -1,0 +1,586 @@
+import type { PluginAgentSnapshot, PluginTheme } from "@getpaseo/plugin";
+import {
+  type AgentRef,
+  type PluginComposerPillItemProps,
+  type PluginIconProps,
+  type PluginScreenProps,
+  type PluginSidebarItemProps,
+  type PluginWorkspaceRowBadgeItemProps,
+  openExternalUrl,
+  useAgent,
+  useAgents,
+  usePaseo,
+  useWorkspace,
+  useWorkspaceLayout,
+  useWorkspaces,
+} from "@getpaseo/plugin/client";
+import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
+import { DONE_KEY, doneAt } from "../shared/keys";
+import { captureTabKey, loadPref, savePref, watchAltHold } from "./web";
+
+export const SCREEN_ID = "unacked";
+export const OPEN_ACTION_ID = "open-unacked";
+
+/** Indicator color. Fixed (not from the theme) so it stands out from Paseo's own green dot. */
+const DOT_COLOR = "#FF6A00";
+
+/** Icon component: ignores the surface's color and draws a solid dot. */
+function Dot({ size }: PluginIconProps) {
+  const d = Math.round(size * 0.75);
+  return (
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: d, height: d, borderRadius: d / 2, backgroundColor: DOT_COLOR }} />
+    </View>
+  );
+}
+
+const isUnacked = (agent: PluginAgentSnapshot) => !agent.background && doneAt(agent.metadata) !== null;
+
+const newestFirst = (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
+  (doneAt(b.metadata) ?? "").localeCompare(doneAt(a.metadata) ?? "");
+
+function useUnackedAgents(workspaceId?: string): readonly AgentRef[] {
+  return useAgents({
+    where: (agent) => isUnacked(agent) && (!workspaceId || agent.workspaceId === workspaceId),
+    orderBy: newestFirst,
+  });
+}
+
+type AckablePaseo = ReturnType<typeof usePaseo>;
+
+export function ack(paseo: AckablePaseo, agent: string | AgentRef) {
+  return paseo.agents
+    .ref(agent)
+    .setMetadata({ [DONE_KEY]: null })
+    .catch((error: unknown) => console.error("[paseo-ack-dot] ack failed", error));
+}
+
+function since(iso: string): string {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+  if (minutes < 1) return "방금";
+  if (minutes < 60) return `${minutes}분 전`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}시간 전`;
+  return `${Math.floor(hours / 24)}일 전`;
+}
+
+/** Sidebar workspace row: count of unacknowledged agents. Display only. */
+export function WorkspaceBadge({ workspaceId }: PluginWorkspaceRowBadgeItemProps) {
+  const count = useUnackedAgents(workspaceId).length;
+  if (count === 0) return null;
+  return (
+    <WorkspaceRowBadge
+      icon={Dot}
+      label={String(count)}
+      tone="warning"
+      accessibilityLabel={`미확인 완료 ${count}개`}
+    />
+  );
+}
+
+/** Above the composer of an unacknowledged agent; press to acknowledge. */
+export function AckPill({ agentId }: PluginComposerPillItemProps) {
+  const paseo = usePaseo();
+  const at = useAgent(agentId, (agent) => doneAt(agent.metadata));
+  if (!at) return null;
+  return (
+    <ComposerPill
+      icon={Dot}
+      label={`완료 ${since(at)} · 확인`}
+      title="완료 표시 끄기"
+      onPress={() => ack(paseo, agentId)}
+    />
+  );
+}
+
+let modalToggle: (() => void) | null = null;
+
+/** Toggles the sidebar's modal. False when no sidebar item is mounted. */
+export function toggleUnackedModal(): boolean {
+  if (!modalToggle) return false;
+  modalToggle();
+  return true;
+}
+
+/** Sidebar header row: opens the list in a modal, like Paseo's own header rows. */
+export function SidebarItem({ theme }: PluginSidebarItemProps) {
+  const [open, setOpen] = useState(false);
+  const count = useUnackedAgents().length;
+  // Action handlers go inactive under an open dialog, so the shortcut reaches the modal through
+  // this module-level toggle instead; while the sidebar is unmounted the action opens the screen.
+  useEffect(() => {
+    const toggle = () => setOpen((value) => !value);
+    modalToggle = toggle;
+    return () => {
+      if (modalToggle === toggle) modalToggle = null;
+    };
+  }, []);
+  // Holding Alt alone opens the modal. After Alt is released, it closes when the pointer leaves
+  // it (having entered first), so a pointer outside keeps it open until it passes through.
+  const peek = useRef({ active: false, altDown: false, hover: false });
+  const closePeek = () => {
+    peek.current.active = false;
+    setOpen(false);
+  };
+  useEffect(
+    () =>
+      watchAltHold(
+        () => {
+          peek.current.altDown = true;
+          setOpen((value) => {
+            if (!value) peek.current.active = true;
+            return true;
+          });
+        },
+        () => {
+          peek.current.altDown = false;
+        },
+      ),
+    [],
+  );
+  useEffect(() => {
+    if (!open) peek.current = { ...peek.current, active: false, hover: false };
+  }, [open]);
+  const onHover = (hover: boolean) => {
+    peek.current.hover = hover;
+    if (!hover && peek.current.active && !peek.current.altDown) closePeek();
+  };
+  return (
+    <>
+      <SidebarRow
+        icon={count > 0 ? Dot : "CircleCheck"}
+        label={count > 0 ? `미확인 완료 (${count})` : "미확인 완료"}
+        onPress={() => setOpen(true)}
+      />
+      <Modal title="미확인 완료" icon={<Dot size={16} color={DOT_COLOR} />} open={open} onOpenChange={setOpen}>
+        <Modal.Content scrollable={false} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 0 }}>
+          {open ? <ModalBody theme={theme} onOpened={() => setOpen(false)} onHover={onHover} /> : null}
+        </Modal.Content>
+      </Modal>
+    </>
+  );
+}
+
+const AGENT_PANEL_ID = "paseo/agent";
+
+function TextButton({ theme, label, onPress }: { theme: PluginTheme; label: string; onPress(): void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => ({
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 5,
+        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+      })}
+    >
+      <Text style={{ color: theme.colors.accent, fontSize: theme.fontSize?.sm ?? 12 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function openAgent(agent: PluginAgentSnapshot) {
+  void openExternalUrl(`paseo://h/${encodeURIComponent(agent.hostId)}/agent/${encodeURIComponent(agent.id)}`);
+}
+
+function openWorkspace(hostId: string, workspaceId: string) {
+  void openExternalUrl(`paseo://h/${encodeURIComponent(hostId)}/workspace/${encodeURIComponent(workspaceId)}`);
+}
+
+/** Agent ids in the order their chat tabs appear: panes in reading order, then tabs within each pane. */
+const NO_TABS: readonly string[] = [];
+
+function useAgentTabOrder(workspaceId: string): readonly string[] {
+  return (
+    useWorkspaceLayout(workspaceId, (state) => {
+      const panelOf = new Map(state.tabs.map((tab) => [tab.id, tab]));
+      return state.panes.flatMap((pane) =>
+        pane.tabIds.flatMap((id) => {
+          const tab = panelOf.get(id);
+          const agentId = tab?.panelId === AGENT_PANEL_ID ? tab.params.agentId : undefined;
+          return typeof agentId === "string" ? [agentId] : [];
+        }),
+      );
+    }) ?? NO_TABS
+  );
+}
+
+/** Tab order first; agents without an open tab keep their incoming order after them. */
+function sortByTabs(refs: readonly AgentRef[], tabOrder: readonly string[]): AgentRef[] {
+  const rank = (ref: AgentRef) => {
+    const index = tabOrder.indexOf(ref.id);
+    return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  return [...refs].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Row: press to open the agent, "확인" to acknowledge. The dot, time and "확인" show only while the
+ * agent is unacknowledged. `showProject` puts the project name on the right for ungrouped lists;
+ * `showRunning` puts a spinner in the dot's place while the agent works.
+ */
+function Row({
+  agentRef,
+  theme,
+  onOpened,
+  showProject,
+  showRunning,
+}: {
+  agentRef: AgentRef;
+  theme: PluginTheme;
+  onOpened?(): void;
+  showProject?: boolean;
+  showRunning?: boolean;
+}) {
+  const paseo = usePaseo();
+  const agent = useAgent(agentRef);
+  const project = useWorkspace(agent?.workspace ?? "", (w) => w.projectDisplayName);
+  if (!agent) return null;
+  const at = doneAt(agent.metadata);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${agent.title ?? agent.id} 열기`}
+        onPress={() => {
+          openAgent(agent);
+          onOpened?.();
+        }}
+        style={({ pressed }) => ({
+          flex: 1,
+          minWidth: 0,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingVertical: 6,
+          paddingHorizontal: 8,
+          borderRadius: 6,
+          backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        })}
+      >
+        <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+          {showRunning && agent.status === "running" ? (
+            <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
+          ) : (
+            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: at ? DOT_COLOR : "transparent" }} />
+          )}
+        </View>
+        <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 }}>
+          {agent.title ?? "제목 없음"}
+        </Text>
+        {at ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>{since(at)}</Text>
+        ) : null}
+        {showProject && project ? (
+          <Text numberOfLines={1} style={{ maxWidth: "40%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+            {project}
+          </Text>
+        ) : null}
+      </Pressable>
+      {at ? <TextButton theme={theme} label="확인" onPress={() => void ack(paseo, agentRef)} /> : null}
+    </View>
+  );
+}
+
+/** One workspace: its name, then its agents in tab order; agents without an open tab come last. */
+function WorkspaceSection({
+  workspaceId,
+  agentRefs,
+  theme,
+  onOpened,
+}: {
+  workspaceId: string;
+  agentRefs: readonly AgentRef[];
+  theme: PluginTheme;
+  onOpened?(): void;
+}) {
+  const name = useWorkspace(workspaceId, (w) => w.title ?? w.name);
+  const hostId = useWorkspace(workspaceId, (w) => w.hostId);
+  const sorted = sortByTabs(agentRefs, useAgentTabOrder(workspaceId));
+  return (
+    <View style={{ marginBottom: 6 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${name ?? workspaceId} 워크스페이스 열기`}
+        onPress={() => {
+          if (hostId) openWorkspace(hostId, workspaceId);
+          onOpened?.();
+        }}
+        style={({ pressed }) => ({
+          paddingHorizontal: 8,
+          paddingTop: 4,
+          paddingBottom: 2,
+          borderRadius: 6,
+          backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        })}
+      >
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12, fontWeight: "600" }}>
+          {name ?? workspaceId}
+        </Text>
+      </Pressable>
+      {sorted.map((ref) => (
+        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} />
+      ))}
+    </View>
+  );
+}
+
+/** The list, shared by the popover and the screen: project → workspace → agents in tab order. */
+function UnackedList({
+  theme,
+  padding,
+  workspaceId,
+  onOpened,
+  flat,
+}: {
+  theme: PluginTheme;
+  padding: number;
+  workspaceId?: string;
+  onOpened?(): void;
+  /** Ungrouped rows with project name and running spinner, like the all-tabs view. */
+  flat?: boolean;
+}) {
+  const paseo = usePaseo();
+  const [confirming, setConfirming] = useState(false);
+  const refs = useUnackedAgents(workspaceId);
+  const byWorkspace = useAgents({
+    where: (agent) => isUnacked(agent) && (!workspaceId || agent.workspaceId === workspaceId),
+    orderBy: newestFirst,
+    groupBy: (agent) => agent.workspaceId,
+  });
+  const agentsOf = new Map(byWorkspace.map((group) => [group.key, group.items]));
+  const projects = useWorkspaces({
+    where: (w) => agentsOf.has(w.id),
+    groupBy: (w) => ({ key: w.projectId, title: w.projectDisplayName }),
+  });
+  return (
+    <View>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: padding,
+          paddingBottom: 8,
+          marginBottom: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.colors.border,
+        }}
+      >
+        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+          {workspaceId ? "이 워크스페이스 · " : ""}
+          {refs.length}개
+        </Text>
+        {refs.length === 0 ? null : confirming ? (
+          <>
+            <Text style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
+              {refs.length}개를 모두 확인할까요?
+            </Text>
+            <TextButton theme={theme} label="취소" onPress={() => setConfirming(false)} />
+            <TextButton
+              theme={theme}
+              label="모두 확인"
+              onPress={() => {
+                refs.forEach((ref) => void ack(paseo, ref));
+                setConfirming(false);
+              }}
+            />
+          </>
+        ) : (
+          <TextButton theme={theme} label="전부 확인" onPress={() => setConfirming(true)} />
+        )}
+      </View>
+      <View style={{ paddingHorizontal: padding - 8 }}>
+        {refs.length === 0 ? (
+          <Text style={{ color: theme.colors.foregroundMuted, padding: 8 }}>미확인 완료가 없습니다.</Text>
+        ) : flat ? (
+          refs.map((ref) => (
+            <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning />
+          ))
+        ) : (
+          projects.map((project) => (
+            <View key={project.key} style={{ marginBottom: 8 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: theme.colors.foregroundMuted,
+                  fontSize: (theme.fontSize?.sm ?? 12) - 1,
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                }}
+              >
+                {project.title ?? project.key}
+              </Text>
+              {project.items.map((ws) => (
+                <WorkspaceSection
+                  key={ws.key}
+                  workspaceId={ws.id}
+                  agentRefs={agentsOf.get(ws.id) ?? []}
+                  theme={theme}
+                  onOpened={onOpened}
+                />
+              ))}
+            </View>
+          ))
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** Reports one workspace's open agent tabs to the parent; renders nothing. */
+function TabCollector({
+  workspaceId,
+  onTabs,
+}: {
+  workspaceId: string;
+  onTabs(workspaceId: string, agentIds: readonly string[]): void;
+}) {
+  const agentIds = useAgentTabOrder(workspaceId);
+  useEffect(() => onTabs(workspaceId, agentIds), [workspaceId, agentIds, onTabs]);
+  return null;
+}
+
+const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
+  a !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
+
+const lastActivityFirst = (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
+  b.lastActivityAt.localeCompare(a.lastActivityAt);
+
+/**
+ * Every open agent tab, ungrouped, most recently active first. A workspace with no known layout on
+ * this client contributes all its agents.
+ */
+function AllTabsList({ theme, padding, onOpened }: { theme: PluginTheme; padding: number; onOpened?(): void }) {
+  const refs = useAgents({ where: (agent) => !agent.background, orderBy: lastActivityFirst });
+  const byWorkspace = useAgents({ where: (agent) => !agent.background, groupBy: (agent) => agent.workspaceId });
+  const workspaceOf = new Map(byWorkspace.flatMap((group) => group.items.map((ref) => [ref.id, group.key] as const)));
+  const [tabsOf, setTabsOf] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const onTabs = useCallback(
+    (workspaceId: string, agentIds: readonly string[]) =>
+      setTabsOf((prev) => (sameIds(prev[workspaceId], agentIds) ? prev : { ...prev, [workspaceId]: agentIds })),
+    [],
+  );
+  const rows = refs.filter((ref) => {
+    const tabs = tabsOf[workspaceOf.get(ref.id) ?? ""];
+    return !tabs || tabs.length === 0 || tabs.includes(ref.id);
+  });
+  return (
+    <View style={{ paddingHorizontal: padding - 8 }}>
+      {byWorkspace.map((group) => (
+        <TabCollector key={group.key} workspaceId={group.key} onTabs={onTabs} />
+      ))}
+      {rows.map((ref) => (
+        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning />
+      ))}
+    </View>
+  );
+}
+
+type ModalView = "unacked" | "tabs";
+
+function Segment({ theme, label, active, onPress }: { theme: PluginTheme; label: string; active: boolean; onPress(): void }) {
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      style={{
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 6,
+        backgroundColor: active ? theme.colors.surface2 : "transparent",
+      }}
+    >
+      <Text style={{ color: active ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const VIEW_PREF = "paseo-ack-dot.modalView";
+const FLAT_PREF = "paseo-ack-dot.unackedFlat";
+
+/** Persists across restarts on this device. */
+function usePref<T extends string>(key: string, fallback: T, valid: readonly T[]): [T, (update: (value: T) => T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    const stored = loadPref(key);
+    return valid.includes(stored as T) ? (stored as T) : fallback;
+  });
+  const update = useCallback(
+    (fn: (value: T) => T) =>
+      setValue((prev) => {
+        const next = fn(prev);
+        savePref(key, next);
+        return next;
+      }),
+    [key],
+  );
+  return [value, update];
+}
+
+/** Modal content: unacked list or all agent tabs; Tab or the switch flips between them. Persisted. */
+function ModalBody({ theme, onOpened, onHover }: { theme: PluginTheme; onOpened(): void; onHover(hover: boolean): void }) {
+  const [view, updateView] = usePref<ModalView>(VIEW_PREF, "unacked", ["unacked", "tabs"]);
+  const setView = (next: ModalView) => updateView(() => next);
+  const [flat, updateFlat] = usePref(FLAT_PREF, "grouped", ["grouped", "flat"]);
+  // Fixed body height keeps the modal's top edge still when the view changes.
+  const { height } = useWindowDimensions();
+  // Tab only switches the view while the modal is open; focus does not move.
+  useEffect(() => captureTabKey(() => updateView((v) => (v === "unacked" ? "tabs" : "unacked"))), [updateView]);
+  const count = useUnackedAgents().length;
+  // The modal focuses its close button on open, where Space would close it. Move focus to an
+  // invisible spot inside the modal: focus outside it makes the modal take the first Tab back.
+  const focusSink = useRef<RNView>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => focusSink.current?.focus(), 50);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <View
+      style={{ height: Math.round(height * 0.7) }}
+      onPointerEnter={() => onHover(true)}
+      onPointerLeave={() => onHover(false)}
+    >
+      <View ref={focusSink} focusable accessible={false} style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingBottom: 10 }}>
+        <Segment theme={theme} label={`미확인 완료 ${count}`} active={view === "unacked"} onPress={() => setView("unacked")} />
+        <Segment theme={theme} label="모든 탭" active={view === "tabs"} onPress={() => setView("tabs")} />
+        {view === "unacked" ? (
+          <TextButton
+            theme={theme}
+            label={flat === "flat" ? "묶어 보기" : "펼쳐 보기"}
+            onPress={() => updateFlat((v) => (v === "flat" ? "grouped" : "flat"))}
+          />
+        ) : null}
+        <Text style={{ marginLeft: "auto", color: theme.colors.foregroundMuted, fontSize: (theme.fontSize?.sm ?? 12) - 1 }}>
+          Tab으로 전환
+        </Text>
+      </View>
+      <ScrollView style={{ flex: 1 }}>
+        {view === "unacked" ? (
+          <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} />
+        ) : (
+          <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** Full-page list for the Command Center. `params.workspaceId` limits it to one workspace. */
+export function UnackedScreen({ theme, layout, params }: PluginScreenProps) {
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+      contentContainerStyle={{ paddingVertical: 16 }}
+    >
+      <UnackedList theme={theme} padding={layout.compact ? 16 : 24} workspaceId={params.workspaceId} />
+    </ScrollView>
+  );
+}
