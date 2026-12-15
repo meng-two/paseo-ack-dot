@@ -18,7 +18,7 @@ import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
-import { captureTabKey, loadPref, savePref, watchAltHold } from "./web";
+import { allowAltClicks, captureTabKey, loadPref, savePref, watchAltHold } from "./web";
 
 export const SCREEN_ID = "unacked";
 export const OPEN_ACTION_ID = "open-unacked";
@@ -533,6 +533,7 @@ function ModalBody({ theme, onOpened, onHover }: { theme: PluginTheme; onOpened(
   const { height } = useWindowDimensions();
   // Tab only switches the view while the modal is open; focus does not move.
   useEffect(() => captureTabKey(() => updateView((v) => (v === "unacked" ? "tabs" : "unacked"))), [updateView]);
+  useEffect(() => allowAltClicks(), []);
   const count = useUnackedAgents().length;
   // The modal focuses its close button on open, where Space would close it. Move focus to an
   // invisible spot inside the modal: focus outside it makes the modal take the first Tab back.

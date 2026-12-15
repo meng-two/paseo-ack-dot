@@ -82,6 +82,33 @@ export function watchAltHold(onHold: () => void, onRelease: () => void, delayMs 
   };
 }
 
+const POINTER_TYPES = ["pointerdown", "pointerup", "mousedown", "mouseup", "click"] as const;
+
+/**
+ * Web only: presses ignore pointer events that carry Alt. While mounted, each such event is
+ * swallowed and re-sent to the same element as a copy without Alt, so holding Alt still clicks.
+ */
+export function allowAltClicks(): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const target = globalThis as unknown as {
+    addEventListener(type: string, listener: (event: Event) => void, capture: boolean): void;
+    removeEventListener(type: string, listener: (event: Event) => void, capture: boolean): void;
+  };
+  const listener = (event: Event) => {
+    const e = event as Event & { altKey?: boolean };
+    if (!e.altKey || !event.isTrusted || !event.target) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    const init: Record<string, unknown> = {};
+    for (const key in event) init[key] = (event as unknown as Record<string, unknown>)[key];
+    init.altKey = false;
+    const Ctor = event.constructor as new (type: string, init: object) => Event;
+    event.target.dispatchEvent(new Ctor(event.type, init));
+  };
+  POINTER_TYPES.forEach((type) => target.addEventListener(type, listener, true));
+  return () => POINTER_TYPES.forEach((type) => target.removeEventListener(type, listener, true));
+}
+
 interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
