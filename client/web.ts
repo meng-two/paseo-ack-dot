@@ -32,56 +32,6 @@ export function captureTabKey(onTab: () => void): () => void {
   return () => target.removeEventListener("keydown", listener, true);
 }
 
-interface WindowLike {
-  addEventListener(type: string, listener: (event: KeyEventLike) => void, capture: boolean): void;
-  removeEventListener(type: string, listener: (event: KeyEventLike) => void, capture: boolean): void;
-}
-
-/**
- * Web only: Alt held alone for `delayMs` calls `onHold`; releasing it (or leaving the window) calls
- * `onRelease`. Any other key while Alt is down cancels, so Alt+V and similar combos never trigger it.
- */
-export function watchAltHold(onHold: () => void, onRelease: () => void, delayMs = 200): () => void {
-  if (Platform.OS !== "web") return () => {};
-  const target = globalThis as unknown as WindowLike;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let armed = false;
-  const cancel = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-  };
-  const down = (event: KeyEventLike & { repeat?: boolean }) => {
-    if (event.key === "Alt" && !event.ctrlKey && !event.metaKey) {
-      if (event.repeat || timer || armed) return;
-      timer = setTimeout(() => {
-        timer = null;
-        armed = true;
-        onHold();
-      }, delayMs);
-      return;
-    }
-    cancel();
-  };
-  const up = (event: KeyEventLike) => {
-    if (event.key !== "Alt") return;
-    cancel();
-    if (armed) {
-      armed = false;
-      onRelease();
-    }
-  };
-  const blur = () => up({ key: "Alt" } as KeyEventLike);
-  target.addEventListener("keydown", down, true);
-  target.addEventListener("keyup", up, true);
-  target.addEventListener("blur", blur, true);
-  return () => {
-    cancel();
-    target.removeEventListener("keydown", down, true);
-    target.removeEventListener("keyup", up, true);
-    target.removeEventListener("blur", blur, true);
-  };
-}
-
 const POINTER_TYPES = ["pointerdown", "pointerup", "mousedown", "mouseup", "click"] as const;
 
 /**

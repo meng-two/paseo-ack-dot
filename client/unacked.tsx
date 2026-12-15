@@ -18,7 +18,7 @@ import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
-import { allowAltClicks, captureTabKey, loadPref, savePref, watchAltHold } from "./web";
+import { allowAltClicks, captureTabKey, loadPref, savePref } from "./web";
 
 export const SCREEN_ID = "unacked";
 export const OPEN_ACTION_ID = "open-unacked";
@@ -117,36 +117,6 @@ export function SidebarItem({ theme }: PluginSidebarItemProps) {
       if (modalToggle === toggle) modalToggle = null;
     };
   }, []);
-  // Holding Alt alone opens the modal. After Alt is released, it closes when the pointer leaves
-  // it (having entered first), so a pointer outside keeps it open until it passes through.
-  const peek = useRef({ active: false, altDown: false, hover: false });
-  const closePeek = () => {
-    peek.current.active = false;
-    setOpen(false);
-  };
-  useEffect(
-    () =>
-      watchAltHold(
-        () => {
-          peek.current.altDown = true;
-          setOpen((value) => {
-            if (!value) peek.current.active = true;
-            return true;
-          });
-        },
-        () => {
-          peek.current.altDown = false;
-        },
-      ),
-    [],
-  );
-  useEffect(() => {
-    if (!open) peek.current = { ...peek.current, active: false, hover: false };
-  }, [open]);
-  const onHover = (hover: boolean) => {
-    peek.current.hover = hover;
-    if (!hover && peek.current.active && !peek.current.altDown) closePeek();
-  };
   return (
     <>
       <SidebarRow
@@ -156,7 +126,7 @@ export function SidebarItem({ theme }: PluginSidebarItemProps) {
       />
       <Modal title="미확인 완료" icon={<Dot size={16} color={DOT_COLOR} />} open={open} onOpenChange={setOpen}>
         <Modal.Content scrollable={false} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 0 }}>
-          {open ? <ModalBody theme={theme} onOpened={() => setOpen(false)} onHover={onHover} /> : null}
+          {open ? <ModalBody theme={theme} onOpened={() => setOpen(false)} /> : null}
         </Modal.Content>
       </Modal>
     </>
@@ -525,7 +495,7 @@ function usePref<T extends string>(key: string, fallback: T, valid: readonly T[]
 }
 
 /** Modal content: unacked list or all agent tabs; Tab or the switch flips between them. Persisted. */
-function ModalBody({ theme, onOpened, onHover }: { theme: PluginTheme; onOpened(): void; onHover(hover: boolean): void }) {
+function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }) {
   const [view, updateView] = usePref<ModalView>(VIEW_PREF, "unacked", ["unacked", "tabs"]);
   const setView = (next: ModalView) => updateView(() => next);
   const [flat, updateFlat] = usePref(FLAT_PREF, "grouped", ["grouped", "flat"]);
@@ -543,11 +513,7 @@ function ModalBody({ theme, onOpened, onHover }: { theme: PluginTheme; onOpened(
     return () => clearTimeout(timer);
   }, []);
   return (
-    <View
-      style={{ height: Math.round(height * 0.7) }}
-      onPointerEnter={() => onHover(true)}
-      onPointerLeave={() => onHover(false)}
-    >
+    <View style={{ height: Math.round(height * 0.7) }}>
       <View ref={focusSink} focusable accessible={false} style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingBottom: 10 }}>
         <Segment theme={theme} label={`미확인 완료 ${count}`} active={view === "unacked"} onPress={() => setView("unacked")} />
