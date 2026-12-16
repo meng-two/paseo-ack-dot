@@ -54,10 +54,11 @@ export function captureDigitKeys(onDigit: (n: number) => void): () => void {
 }
 
 /**
- * Web only: calls `onEnter` with the text when Enter (not Shift+Enter, not an IME commit) is pressed
- * in a multi-line text box, like the agent composer. Observes only; the key still does its normal job.
+ * Web only: calls `onEnter` when Enter (not Shift+Enter, not an IME commit) is pressed outside
+ * dialogs and single-line inputs. `textarea` is the text when focus is in a multi-line text box
+ * (like the agent composer), else null. Observes only; the key still does its normal job.
  */
-export function watchTextareaEnter(onEnter: (value: string) => void): () => void {
+export function watchEnter(onEnter: (textarea: string | null) => void): () => void {
   if (Platform.OS !== "web") return () => {};
   const target = globalThis as unknown as {
     addEventListener(type: "keydown", listener: (event: Event) => void, capture: boolean): void;
@@ -66,9 +67,15 @@ export function watchTextareaEnter(onEnter: (value: string) => void): () => void
   const listener = (event: Event) => {
     const e = event as Event & { key?: string; shiftKey?: boolean; isComposing?: boolean };
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-    const el = event.target as { tagName?: string; value?: string } | null;
-    if (el?.tagName !== "TEXTAREA") return;
-    onEnter(el.value ?? "");
+    const el = event.target as {
+      tagName?: string;
+      value?: string;
+      isContentEditable?: boolean;
+      closest?(selector: string): unknown;
+    } | null;
+    if (el?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
+    if (el?.tagName === "INPUT" || el?.isContentEditable) return;
+    onEnter(el?.tagName === "TEXTAREA" ? (el.value ?? "") : null);
   };
   target.addEventListener("keydown", listener, true);
   return () => target.removeEventListener("keydown", listener, true);

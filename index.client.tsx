@@ -9,7 +9,7 @@ import {
   ack,
   toggleUnackedModal,
 } from "./client/unacked";
-import { watchTextareaEnter } from "./client/web";
+import { watchEnter } from "./client/web";
 import { DONE_KEY, doneAt } from "./shared/keys";
 
 export default function contribute(client: PluginClientContext) {
@@ -64,11 +64,12 @@ export default function contribute(client: PluginClientContext) {
         if (doneAt(agent.metadata)) await ack(paseo, agent.ref);
       },
     }),
-    // Enter in the focused agent's composer acknowledges it, even with nothing to send. Shift+Enter
-    // (new line) is ignored. Matching the text box to the prompt keeps other text boxes out.
-    watchTextareaEnter((value) => {
+    // Enter anywhere in the focused agent's tab acknowledges it, even with nothing to send.
+    // Shift+Enter (new line) is ignored. A text box counts only if it holds the composer's prompt.
+    watchEnter((textarea) => {
       for (const composer of client.composers({ focused: true })) {
-        if (composer.context !== "agent" || composer.prompt !== value) continue;
+        if (composer.context !== "agent") continue;
+        if (textarea !== null && composer.prompt !== textarea) continue;
         if (doneAt(composer.agent.metadata) === null) continue;
         composer
           .setMetadata({ [DONE_KEY]: null })
