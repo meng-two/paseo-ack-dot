@@ -53,6 +53,27 @@ export function captureDigitKeys(onDigit: (n: number) => void): () => void {
   return () => target.removeEventListener("keydown", listener, true);
 }
 
+/**
+ * Web only: calls `onEnter` with the text when Enter (not Shift+Enter, not an IME commit) is pressed
+ * in a multi-line text box, like the agent composer. Observes only; the key still does its normal job.
+ */
+export function watchTextareaEnter(onEnter: (value: string) => void): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const target = globalThis as unknown as {
+    addEventListener(type: "keydown", listener: (event: Event) => void, capture: boolean): void;
+    removeEventListener(type: "keydown", listener: (event: Event) => void, capture: boolean): void;
+  };
+  const listener = (event: Event) => {
+    const e = event as Event & { key?: string; shiftKey?: boolean; isComposing?: boolean };
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    const el = event.target as { tagName?: string; value?: string } | null;
+    if (el?.tagName !== "TEXTAREA") return;
+    onEnter(el.value ?? "");
+  };
+  target.addEventListener("keydown", listener, true);
+  return () => target.removeEventListener("keydown", listener, true);
+}
+
 const POINTER_TYPES =["pointerdown", "pointerup", "mousedown", "mouseup", "click"] as const;
 
 /**

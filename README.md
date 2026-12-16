@@ -34,7 +34,8 @@ Plugins must be enabled on the daemon (**Settings → Plugins → Enable plugins
 | Alt+V / Ctrl+Shift+Space | Toggle the list modal |
 | Hold Alt | Peek at the modal; it closes when the pointer leaves it after Alt is released |
 | Tab (in modal) | Switch between **미확인 완료** and **모든 탭** (all open agent tabs) |
-| 1–9, 0 (in modal) | Open the agent in the row with that number, from the number row or numpad (0 = 10th) |
+| 1–9, 0 (in modal) | Open the agent in the row with that number, from the number row or numpad (0 = 10th), then focus its composer |
+| Enter (agent composer) | Acknowledge that agent, even with an empty composer (Shift+Enter is ignored) |
 
 ## Modal
 

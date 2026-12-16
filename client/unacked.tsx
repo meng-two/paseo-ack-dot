@@ -1,6 +1,7 @@
 import type { PluginAgentSnapshot, PluginTheme } from "@getpaseo/plugin";
 import {
   type AgentRef,
+  type PluginComposer,
   type PluginComposerPillItemProps,
   type PluginIconProps,
   type PluginScreenProps,
@@ -9,6 +10,7 @@ import {
   openExternalUrl,
   useAgent,
   useAgents,
+  useComposers,
   usePaseo,
   useWorkspace,
   useWorkspaceLayout,
@@ -154,8 +156,10 @@ function TextButton({ theme, label, onPress }: { theme: PluginTheme; label: stri
   );
 }
 
-function openAgent(agent: PluginAgentSnapshot) {
+/** Opens the agent's tab, then puts the cursor in its composer once the modal has closed. */
+function openAgent(agent: PluginAgentSnapshot, composer?: PluginComposer) {
   void openExternalUrl(`paseo://h/${encodeURIComponent(agent.hostId)}/agent/${encodeURIComponent(agent.id)}`);
+  if (composer) setTimeout(() => composer.focus().catch(() => {}), 150);
 }
 
 function openWorkspace(hostId: string, workspaceId: string) {
@@ -217,19 +221,20 @@ function Row({
   const paseo = usePaseo();
   const agent = useAgent(agentRef);
   const project = useWorkspace(agent?.workspace ?? "", (w) => w.projectDisplayName);
+  const composer = useComposers({ agentId: agentRef.id })[0];
   const numberKeys = useContext(NumberKeys);
   const keyed = numberKeys && agent && number !== undefined && number <= MAX_NUMBER ? number : undefined;
   useEffect(() => {
     if (keyed === undefined || !numberKeys || !agent) return;
     const open = () => {
-      openAgent(agent);
+      openAgent(agent, composer);
       onOpened?.();
     };
     numberKeys.set(keyed, open);
     return () => {
       if (numberKeys.get(keyed) === open) numberKeys.delete(keyed);
     };
-  }, [keyed, numberKeys, agent, onOpened]);
+  }, [keyed, numberKeys, agent, composer, onOpened]);
   if (!agent) return null;
   const at = doneAt(agent.metadata);
   return (
@@ -238,7 +243,7 @@ function Row({
         accessibilityRole="button"
         accessibilityLabel={`${agent.title ?? agent.id} 열기`}
         onPress={() => {
-          openAgent(agent);
+          openAgent(agent, composer);
           onOpened?.();
         }}
         style={({ pressed }) => ({

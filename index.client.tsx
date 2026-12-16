@@ -9,7 +9,8 @@ import {
   ack,
   toggleUnackedModal,
 } from "./client/unacked";
-import { doneAt } from "./shared/keys";
+import { watchTextareaEnter } from "./client/web";
+import { DONE_KEY, doneAt } from "./shared/keys";
 
 export default function contribute(client: PluginClientContext) {
   const cleanups = [
@@ -62,6 +63,17 @@ export default function contribute(client: PluginClientContext) {
       onSelect: async ({ paseo, agent }) => {
         if (doneAt(agent.metadata)) await ack(paseo, agent.ref);
       },
+    }),
+    // Enter in the focused agent's composer acknowledges it, even with nothing to send. Shift+Enter
+    // (new line) is ignored. Matching the text box to the prompt keeps other text boxes out.
+    watchTextareaEnter((value) => {
+      for (const composer of client.composers({ focused: true })) {
+        if (composer.context !== "agent" || composer.prompt !== value) continue;
+        if (doneAt(composer.agent.metadata) === null) continue;
+        composer
+          .setMetadata({ [DONE_KEY]: null })
+          .catch((error: unknown) => console.error("[paseo-ack-dot] ack failed", error));
+      }
     }),
   ];
   return () => cleanups.forEach((cleanup) => cleanup());
