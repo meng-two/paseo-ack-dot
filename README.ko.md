@@ -34,6 +34,7 @@ paseo plugin add git:meng-two/paseo-ack-dot
 | Alt+V / Ctrl+Shift+Space | 목록 모달 열기/닫기 |
 | Alt 길게 누르기 | 모달 잠깐 보기, Alt를 뗀 뒤 포인터가 모달을 벗어나면 닫힘 |
 | Tab (모달 안) | **미확인 완료** ↔ **모든 탭**(열린 에이전트 탭 전체) 전환 |
+| 1–9, 0 (모달 안) | 숫자열 또는 numpad로 해당 번호 행의 에이전트 열기 (0 = 10번째) |
 
 ## 모달
 

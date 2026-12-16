@@ -15,10 +15,10 @@ import {
   useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
-import { allowAltClicks, captureTabKey, loadPref, savePref } from "./web";
+import { allowAltClicks, captureDigitKeys, captureTabKey, loadPref, savePref } from "./web";
 
 export const SCREEN_ID = "unacked";
 export const OPEN_ACTION_ID = "open-unacked";
@@ -189,6 +189,10 @@ function sortByTabs(refs: readonly AgentRef[], tabOrder: readonly string[]): Age
   return [...refs].sort((a, b) => rank(a) - rank(b));
 }
 
+/** Rows numbered 1..10 register their open action here; the modal's number keys call it. */
+const NumberKeys = createContext<Map<number, () => void> | null>(null);
+const MAX_NUMBER = 10;
+
 /**
  * Row: press to open the agent, "확인" to acknowledge. The dot, time and "확인" show only while the
  * agent is unacknowledged. `showProject` puts the project name on the right for ungrouped lists;
@@ -200,16 +204,32 @@ function Row({
   onOpened,
   showProject,
   showRunning,
+  number,
 }: {
   agentRef: AgentRef;
   theme: PluginTheme;
   onOpened?(): void;
   showProject?: boolean;
   showRunning?: boolean;
+  /** 1-based position in the list; 1..10 get a label and a number key (10 is key 0). */
+  number?: number;
 }) {
   const paseo = usePaseo();
   const agent = useAgent(agentRef);
   const project = useWorkspace(agent?.workspace ?? "", (w) => w.projectDisplayName);
+  const numberKeys = useContext(NumberKeys);
+  const keyed = numberKeys && agent && number !== undefined && number <= MAX_NUMBER ? number : undefined;
+  useEffect(() => {
+    if (keyed === undefined || !numberKeys || !agent) return;
+    const open = () => {
+      openAgent(agent);
+      onOpened?.();
+    };
+    numberKeys.set(keyed, open);
+    return () => {
+      if (numberKeys.get(keyed) === open) numberKeys.delete(keyed);
+    };
+  }, [keyed, numberKeys, agent, onOpened]);
   if (!agent) return null;
   const at = doneAt(agent.metadata);
   return (
@@ -233,6 +253,11 @@ function Row({
           backgroundColor: pressed ? theme.colors.surface2 : "transparent",
         })}
       >
+        {numberKeys ? (
+          <Text style={{ width: 14, textAlign: "center", color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+            {keyed === undefined ? "" : keyed % MAX_NUMBER}
+          </Text>
+        ) : null}
         <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
           {showRunning && agent.status === "running" ? (
             <ActivityIndicator size={12} color={theme.colors.foregroundMuted} />
@@ -257,21 +282,22 @@ function Row({
   );
 }
 
-/** One workspace: its name, then its agents in tab order; agents without an open tab come last. */
+/** One workspace: its name, then its agents (already in tab order), numbered from `firstNumber`. */
 function WorkspaceSection({
   workspaceId,
-  agentRefs,
+  sorted,
+  firstNumber,
   theme,
   onOpened,
 }: {
   workspaceId: string;
-  agentRefs: readonly AgentRef[];
+  sorted: readonly AgentRef[];
+  firstNumber: number;
   theme: PluginTheme;
   onOpened?(): void;
 }) {
   const name = useWorkspace(workspaceId, (w) => w.title ?? w.name);
   const hostId = useWorkspace(workspaceId, (w) => w.hostId);
-  const sorted = sortByTabs(agentRefs, useAgentTabOrder(workspaceId));
   return (
     <View style={{ marginBottom: 6 }}>
       <Pressable
@@ -293,8 +319,8 @@ function WorkspaceSection({
           {name ?? workspaceId}
         </Text>
       </Pressable>
-      {sorted.map((ref) => (
-        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} />
+      {sorted.map((ref, i) => (
+        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} number={firstNumber + i} />
       ))}
     </View>
   );
@@ -328,8 +354,28 @@ function UnackedList({
     where: (w) => agentsOf.has(w.id),
     groupBy: (w) => ({ key: w.projectId, title: w.projectDisplayName }),
   });
+  const [tabsOf, setTabsOf] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const onTabs = useCallback(
+    (id: string, agentIds: readonly string[]) =>
+      setTabsOf((prev) => (sameIds(prev[id], agentIds) ? prev : { ...prev, [id]: agentIds })),
+    [],
+  );
+  // Grouped display order: each workspace's agents in tab order, then numbered top to bottom.
+  let nextNumber = 1;
+  const sections = projects.map((project) => ({
+    project,
+    workspaces: project.items.map((ws) => {
+      const sorted = sortByTabs(agentsOf.get(ws.id) ?? [], tabsOf[ws.id] ?? NO_TABS);
+      const firstNumber = nextNumber;
+      nextNumber += sorted.length;
+      return { ws, sorted, firstNumber };
+    }),
+  }));
   return (
     <View>
+      {flat
+        ? null
+        : byWorkspace.map((group) => <TabCollector key={group.key} workspaceId={group.key} onTabs={onTabs} />)}
       <View
         style={{
           flexDirection: "row",
@@ -368,11 +414,11 @@ function UnackedList({
         {refs.length === 0 ? (
           <Text style={{ color: theme.colors.foregroundMuted, padding: 8 }}>미확인 완료가 없습니다.</Text>
         ) : flat ? (
-          refs.map((ref) => (
-            <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning />
+          refs.map((ref, i) => (
+            <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning number={i + 1} />
           ))
         ) : (
-          projects.map((project) => (
+          sections.map(({ project, workspaces }) => (
             <View key={project.key} style={{ marginBottom: 8 }}>
               <Text
                 numberOfLines={1}
@@ -385,11 +431,12 @@ function UnackedList({
               >
                 {project.title ?? project.key}
               </Text>
-              {project.items.map((ws) => (
+              {workspaces.map(({ ws, sorted, firstNumber }) => (
                 <WorkspaceSection
                   key={ws.key}
                   workspaceId={ws.id}
-                  agentRefs={agentsOf.get(ws.id) ?? []}
+                  sorted={sorted}
+                  firstNumber={firstNumber}
                   theme={theme}
                   onOpened={onOpened}
                 />
@@ -444,8 +491,8 @@ function AllTabsList({ theme, padding, onOpened }: { theme: PluginTheme; padding
       {byWorkspace.map((group) => (
         <TabCollector key={group.key} workspaceId={group.key} onTabs={onTabs} />
       ))}
-      {rows.map((ref) => (
-        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning />
+      {rows.map((ref, i) => (
+        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning number={i + 1} />
       ))}
     </View>
   );
@@ -504,6 +551,9 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
   // Tab only switches the view while the modal is open; focus does not move.
   useEffect(() => captureTabKey(() => updateView((v) => (v === "unacked" ? "tabs" : "unacked"))), [updateView]);
   useEffect(() => allowAltClicks(), []);
+  // Number keys open the row with that label in the current view.
+  const [numberKeys] = useState(() => new Map<number, () => void>());
+  useEffect(() => captureDigitKeys((n) => numberKeys.get(n)?.()), [numberKeys]);
   const count = useUnackedAgents().length;
   // The modal focuses its close button on open, where Space would close it. Move focus to an
   // invisible spot inside the modal: focus outside it makes the modal take the first Tab back.
@@ -529,13 +579,15 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
           Tab으로 전환
         </Text>
       </View>
-      <ScrollView style={{ flex: 1 }}>
-        {view === "unacked" ? (
-          <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} />
-        ) : (
-          <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
-        )}
-      </ScrollView>
+      <NumberKeys.Provider value={numberKeys}>
+        <ScrollView style={{ flex: 1 }}>
+          {view === "unacked" ? (
+            <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} />
+          ) : (
+            <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
+          )}
+        </ScrollView>
+      </NumberKeys.Provider>
     </View>
   );
 }

@@ -2,6 +2,8 @@ import { Platform } from "react-native";
 
 interface KeyEventLike {
   key: string;
+  code: string;
+  shiftKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
@@ -32,7 +34,26 @@ export function captureTabKey(onTab: () => void): () => void {
   return () => target.removeEventListener("keydown", listener, true);
 }
 
-const POINTER_TYPES = ["pointerdown", "pointerup", "mousedown", "mouseup", "click"] as const;
+/**
+ * Web only: number row (Digit1..Digit0) and numpad (Numpad1..Numpad0) keys without modifiers call
+ * `onDigit` with 1..9, and 10 for 0. Uses `code`, so it works with any layout and NumLock off.
+ */
+export function captureDigitKeys(onDigit: (n: number) => void): () => void {
+  if (Platform.OS !== "web") return () => {};
+  const target = globalThis as unknown as KeyTarget;
+  const listener = (event: KeyEventLike) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const match = /^(?:Digit|Numpad)([0-9])$/.exec(event.code);
+    if (!match) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    onDigit(match[1] === "0" ? 10 : Number(match[1]));
+  };
+  target.addEventListener("keydown", listener, true);
+  return () => target.removeEventListener("keydown", listener, true);
+}
+
+const POINTER_TYPES =["pointerdown", "pointerup", "mousedown", "mouseup", "click"] as const;
 
 /**
  * Web only: presses ignore pointer events that carry Alt. While mounted, each such event is
