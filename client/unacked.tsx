@@ -17,6 +17,7 @@ import {
   useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
@@ -193,6 +194,30 @@ function sortByTabs(refs: readonly AgentRef[], tabOrder: readonly string[]): Age
   return [...refs].sort((a, b) => rank(a) - rank(b));
 }
 
+/**
+ * The agent's last user instruction, one line. Read from the tail of its timeline; refetched when
+ * the agent's status changes (a new instruction starts a turn), not on every activity tick.
+ */
+function useLastPrompt(agent: PluginAgentSnapshot | null): string | null {
+  const paseo = usePaseo();
+  const { data } = useQuery({
+    queryKey: ["paseo-ack-dot", "last-prompt", agent?.id, agent?.status],
+    enabled: !!agent,
+    staleTime: Infinity,
+    queryFn: async () => {
+      const page = await paseo.agents
+        .ref(agent!.id)
+        .timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+      for (let i = page.entries.length - 1; i >= 0; i--) {
+        const item = page.entries[i]!.item;
+        if (item.type === "user_message") return item.text.replace(/\s+/g, " ").trim() || null;
+      }
+      return null;
+    },
+  });
+  return data ?? null;
+}
+
 /** Rows numbered 1..10 register their open action here; the modal's number keys call it. */
 const NumberKeys = createContext<Map<number, () => void> | null>(null);
 const MAX_NUMBER = 10;
@@ -222,6 +247,7 @@ function Row({
   const agent = useAgent(agentRef);
   const project = useWorkspace(agent?.workspace ?? "", (w) => w.projectDisplayName);
   const composer = useComposers({ agentId: agentRef.id })[0];
+  const lastPrompt = useLastPrompt(agent ?? null);
   const numberKeys = useContext(NumberKeys);
   const keyed = numberKeys && agent && number !== undefined && number <= MAX_NUMBER ? number : undefined;
   useEffect(() => {
@@ -270,9 +296,16 @@ function Row({
             <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: at ? DOT_COLOR : "transparent" }} />
           )}
         </View>
-        <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 }}>
-          {agent.title ?? "제목 없음"}
-        </Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 }}>
+            {agent.title ?? "제목 없음"}
+          </Text>
+          {lastPrompt ? (
+            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+              {lastPrompt}
+            </Text>
+          ) : null}
+        </View>
         {at ? (
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>{since(at)}</Text>
         ) : null}
@@ -331,6 +364,32 @@ function WorkspaceSection({
   );
 }
 
+/** "전부 확인" with an inline confirmation; acknowledges every unacked agent (in `workspaceId` if set). */
+function AckAllButton({ theme, workspaceId }: { theme: PluginTheme; workspaceId?: string }) {
+  const paseo = usePaseo();
+  const [confirming, setConfirming] = useState(false);
+  const refs = useUnackedAgents(workspaceId);
+  if (refs.length === 0) return null;
+  return confirming ? (
+    <>
+      <Text style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
+        {refs.length}개를 모두 확인할까요?
+      </Text>
+      <TextButton theme={theme} label="취소" onPress={() => setConfirming(false)} />
+      <TextButton
+        theme={theme}
+        label="모두 확인"
+        onPress={() => {
+          refs.forEach((ref) => void ack(paseo, ref));
+          setConfirming(false);
+        }}
+      />
+    </>
+  ) : (
+    <TextButton theme={theme} label="전부 확인" onPress={() => setConfirming(true)} />
+  );
+}
+
 /** The list, shared by the popover and the screen: project → workspace → agents in tab order. */
 function UnackedList({
   theme,
@@ -338,6 +397,7 @@ function UnackedList({
   workspaceId,
   onOpened,
   flat,
+  hideAckAll,
 }: {
   theme: PluginTheme;
   padding: number;
@@ -345,9 +405,9 @@ function UnackedList({
   onOpened?(): void;
   /** Ungrouped rows with project name and running spinner, like the all-tabs view. */
   flat?: boolean;
+  /** The modal shows "전부 확인" in its own header instead. */
+  hideAckAll?: boolean;
 }) {
-  const paseo = usePaseo();
-  const [confirming, setConfirming] = useState(false);
   const refs = useUnackedAgents(workspaceId);
   const byWorkspace = useAgents({
     where: (agent) => isUnacked(agent) && (!workspaceId || agent.workspaceId === workspaceId),
@@ -396,24 +456,7 @@ function UnackedList({
           {workspaceId ? "이 워크스페이스 · " : ""}
           {refs.length}개
         </Text>
-        {refs.length === 0 ? null : confirming ? (
-          <>
-            <Text style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
-              {refs.length}개를 모두 확인할까요?
-            </Text>
-            <TextButton theme={theme} label="취소" onPress={() => setConfirming(false)} />
-            <TextButton
-              theme={theme}
-              label="모두 확인"
-              onPress={() => {
-                refs.forEach((ref) => void ack(paseo, ref));
-                setConfirming(false);
-              }}
-            />
-          </>
-        ) : (
-          <TextButton theme={theme} label="전부 확인" onPress={() => setConfirming(true)} />
-        )}
+        {hideAckAll ? null : <AckAllButton theme={theme} workspaceId={workspaceId} />}
       </View>
       <View style={{ paddingHorizontal: padding - 8 }}>
         {refs.length === 0 ? (
@@ -473,6 +516,8 @@ const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
 const lastActivityFirst = (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
   b.lastActivityAt.localeCompare(a.lastActivityAt);
 
+const ALL_TABS_LIMIT = 10;
+
 /**
  * Every open agent tab, ungrouped, most recently active first. A workspace with no known layout on
  * this client contributes all its agents.
@@ -487,10 +532,12 @@ function AllTabsList({ theme, padding, onOpened }: { theme: PluginTheme; padding
       setTabsOf((prev) => (sameIds(prev[workspaceId], agentIds) ? prev : { ...prev, [workspaceId]: agentIds })),
     [],
   );
-  const rows = refs.filter((ref) => {
-    const tabs = tabsOf[workspaceOf.get(ref.id) ?? ""];
-    return !tabs || tabs.length === 0 || tabs.includes(ref.id);
-  });
+  const rows = refs
+    .filter((ref) => {
+      const tabs = tabsOf[workspaceOf.get(ref.id) ?? ""];
+      return !tabs || tabs.length === 0 || tabs.includes(ref.id);
+    })
+    .slice(0, ALL_TABS_LIMIT);
   return (
     <View style={{ paddingHorizontal: padding - 8 }}>
       {byWorkspace.map((group) => (
@@ -580,14 +627,15 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
             onPress={() => updateFlat((v) => (v === "flat" ? "grouped" : "flat"))}
           />
         ) : null}
-        <Text style={{ marginLeft: "auto", color: theme.colors.foregroundMuted, fontSize: (theme.fontSize?.sm ?? 12) - 1 }}>
+        <Text style={{ marginLeft: "auto", marginRight: 4, color: theme.colors.foregroundMuted, fontSize: (theme.fontSize?.sm ?? 12) - 1 }}>
           Tab으로 전환
         </Text>
+        <AckAllButton theme={theme} />
       </View>
       <NumberKeys.Provider value={numberKeys}>
         <ScrollView style={{ flex: 1 }}>
           {view === "unacked" ? (
-            <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} />
+            <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} hideAckAll />
           ) : (
             <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
           )}
