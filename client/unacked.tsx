@@ -397,7 +397,7 @@ function UnackedList({
   workspaceId,
   onOpened,
   flat,
-  hideAckAll,
+  hideHeader,
 }: {
   theme: PluginTheme;
   padding: number;
@@ -405,8 +405,8 @@ function UnackedList({
   onOpened?(): void;
   /** Ungrouped rows with project name and running spinner, like the all-tabs view. */
   flat?: boolean;
-  /** The modal shows "전부 확인" in its own header instead. */
-  hideAckAll?: boolean;
+  /** Drops the count / "전부 확인" row; the modal has its own header. */
+  hideHeader?: boolean;
 }) {
   const refs = useUnackedAgents(workspaceId);
   const byWorkspace = useAgents({
@@ -441,23 +441,25 @@ function UnackedList({
       {flat
         ? null
         : byWorkspace.map((group) => <TabCollector key={group.key} workspaceId={group.key} onTabs={onTabs} />)}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          paddingHorizontal: padding,
-          paddingBottom: 8,
-          marginBottom: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: theme.colors.border,
-        }}
-      >
-        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
-          {workspaceId ? "이 워크스페이스 · " : ""}
-          {refs.length}개
-        </Text>
-        {hideAckAll ? null : <AckAllButton theme={theme} workspaceId={workspaceId} />}
-      </View>
+      {hideHeader ? null : (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingHorizontal: padding,
+            paddingBottom: 8,
+            marginBottom: 8,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.colors.border,
+          }}
+        >
+          <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+            {workspaceId ? "이 워크스페이스 · " : ""}
+            {refs.length}개
+          </Text>
+          <AckAllButton theme={theme} workspaceId={workspaceId} />
+        </View>
+      )}
       <View style={{ paddingHorizontal: padding - 8 }}>
         {refs.length === 0 ? (
           <Text style={{ color: theme.colors.foregroundMuted, padding: 8 }}>미확인 완료가 없습니다.</Text>
@@ -635,7 +637,7 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
       <NumberKeys.Provider value={numberKeys}>
         <ScrollView style={{ flex: 1 }}>
           {view === "unacked" ? (
-            <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} hideAckAll />
+            <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} hideHeader />
           ) : (
             <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
           )}
