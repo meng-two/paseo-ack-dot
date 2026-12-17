@@ -234,8 +234,8 @@ const NumberKeys = createContext<Map<number, () => void> | null>(null);
 const MAX_NUMBER = 10;
 
 /**
- * Row: press to open the agent, "확인" to acknowledge. The dot, time and "확인" show only while the
- * agent is unacknowledged. `showProject` puts the project name on the right for ungrouped lists;
+ * Row: press to open the agent, "확인" to acknowledge. The dot and "확인" show only while the agent
+ * is unacknowledged; the time is when it finished, or its last activity once acknowledged. `showProject` puts the project name on the right for ungrouped lists;
  * `showRunning` puts a spinner in the dot's place while the agent works.
  */
 function Row({
@@ -317,9 +317,9 @@ function Row({
             </Text>
           ) : null}
         </View>
-        {at ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>{since(at)}</Text>
-        ) : null}
+        <Text style={{ flexShrink: 0, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+          {since(at ?? agent.lastActivityAt)}
+        </Text>
         {showProject && project ? (
           <Text numberOfLines={1} style={{ maxWidth: "40%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
             {project}
