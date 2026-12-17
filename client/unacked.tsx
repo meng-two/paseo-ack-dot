@@ -18,9 +18,10 @@ import {
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
+import { fuzzyScore } from "./fuzzy";
 import { allowAltClicks, captureDigitKeys, captureTabKey, captureTyping, loadPref, savePref } from "./web";
 
 export const SCREEN_ID = "unacked";
@@ -320,6 +321,34 @@ function Row({
   );
 }
 
+/** Neighbours this far apart in time get a vertical ellipsis between them (ming_helper LIST_GAP_S). */
+const LIST_GAP_MS = 3 * 3600 * 1000;
+
+const activityTime = (agent: PluginAgentSnapshot) => agent.lastActivityAt;
+const doneTime = (agent: PluginAgentSnapshot) => doneAt(agent.metadata);
+
+/** "⋮" between two time-ordered rows whose times are at least LIST_GAP_MS apart; else nothing. */
+function TimeGap({
+  theme,
+  prev,
+  next,
+  time,
+}: {
+  theme: PluginTheme;
+  prev: AgentRef;
+  next: AgentRef;
+  time(agent: PluginAgentSnapshot): string | null;
+}) {
+  const a = useAgent(prev, time);
+  const b = useAgent(next, time);
+  if (!a || !b || Math.abs(Date.parse(a) - Date.parse(b)) < LIST_GAP_MS) return null;
+  return (
+    <Text style={{ width: 14, marginLeft: 8, textAlign: "center", lineHeight: 14, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+      ⋮
+    </Text>
+  );
+}
+
 /** One workspace: its name, then its agents (already in tab order), numbered from `firstNumber`. */
 function WorkspaceSection({
   workspaceId,
@@ -465,7 +494,10 @@ function UnackedList({
           <Text style={{ color: theme.colors.foregroundMuted, padding: 8 }}>미확인 완료가 없습니다.</Text>
         ) : flat ? (
           refs.map((ref, i) => (
-            <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning number={i + 1} />
+            <Fragment key={ref.key}>
+              {i > 0 ? <TimeGap theme={theme} prev={refs[i - 1]!} next={ref} time={doneTime} /> : null}
+              <Row agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning number={i + 1} />
+            </Fragment>
           ))
         ) : (
           sections.map(({ project, workspaces }) => (
@@ -523,7 +555,7 @@ const ALL_TABS_LIMIT = 10;
 /**
  * Every open agent tab, ungrouped, most recently active first. A workspace with no known layout on
  * this client contributes all its agents. `projectQuery` keeps only agents whose project name
- * contains it (case-insensitive).
+ * fuzzy-matches it (see fuzzy.ts); the order stays the same.
  */
 function AllTabsList({
   theme,
@@ -537,8 +569,8 @@ function AllTabsList({
   projectQuery?: string;
 }) {
   const refs = useAgents({ where: (agent) => !agent.background, orderBy: lastActivityFirst });
-  const needle = projectQuery?.toLowerCase() ?? "";
-  const matching = useWorkspaces({ where: (w) => w.projectDisplayName.toLowerCase().includes(needle) });
+  const needle = projectQuery ?? "";
+  const matching = useWorkspaces({ where: (w) => fuzzyScore(needle, w.projectDisplayName) !== null });
   const matchingIds = new Set(matching.map((w) => w.id));
   const byWorkspace = useAgents({ where: (agent) => !agent.background, groupBy: (agent) => agent.workspaceId });
   const workspaceOf = new Map(byWorkspace.flatMap((group) => group.items.map((ref) => [ref.id, group.key] as const)));
@@ -561,7 +593,10 @@ function AllTabsList({
         <TabCollector key={group.key} workspaceId={group.key} onTabs={onTabs} />
       ))}
       {rows.map((ref, i) => (
-        <Row key={ref.key} agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning number={i + 1} />
+        <Fragment key={ref.key}>
+          {i > 0 ? <TimeGap theme={theme} prev={rows[i - 1]!} next={ref} time={activityTime} /> : null}
+          <Row agentRef={ref} theme={theme} onOpened={onOpened} showProject showRunning number={i + 1} />
+        </Fragment>
       ))}
     </View>
   );
