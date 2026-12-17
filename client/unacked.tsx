@@ -19,7 +19,11 @@ import {
 import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View, useWindowDimensions, type View as RNView } from "react-native";
+import {
+  ActivityIndicator,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable, Text, TextInput, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
 import { fuzzyScore } from "./fuzzy";
 import { allowAltClicks, captureDigitKeys, captureTabKey, captureTyping, loadPref, savePref } from "./web";
@@ -550,7 +554,8 @@ const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
 const lastActivityFirst = (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
   b.lastActivityAt.localeCompare(a.lastActivityAt);
 
-const ALL_TABS_LIMIT = 10;
+/** Rows shown at first, and added each time the list is scrolled to its end. */
+const ALL_TABS_PAGE = 20;
 
 /**
  * Every open agent tab, ungrouped, most recently active first. A workspace with no known layout on
@@ -562,11 +567,14 @@ function AllTabsList({
   padding,
   onOpened,
   projectQuery,
+  loadMore,
 }: {
   theme: PluginTheme;
   padding: number;
   onOpened?(): void;
   projectQuery?: string;
+  /** Set to a function that shows the next page; the scroll container calls it near the end. */
+  loadMore: { current: (() => void) | null };
 }) {
   const refs = useAgents({ where: (agent) => !agent.background, orderBy: lastActivityFirst });
   const needle = projectQuery ?? "";
@@ -580,13 +588,22 @@ function AllTabsList({
       setTabsOf((prev) => (sameIds(prev[workspaceId], agentIds) ? prev : { ...prev, [workspaceId]: agentIds })),
     [],
   );
-  const rows = refs
+  const all = refs
     .filter((ref) => {
       const tabs = tabsOf[workspaceOf.get(ref.id) ?? ""];
       return !tabs || tabs.length === 0 || tabs.includes(ref.id);
     })
-    .filter((ref) => !needle || matchingIds.has(workspaceOf.get(ref.id) ?? ""))
-    .slice(0, ALL_TABS_LIMIT);
+    .filter((ref) => !needle || matchingIds.has(workspaceOf.get(ref.id) ?? ""));
+  const [limit, setLimit] = useState(ALL_TABS_PAGE);
+  const total = all.length;
+  useEffect(() => {
+    const more = () => setLimit((value) => (value < total ? value + ALL_TABS_PAGE : value));
+    loadMore.current = more;
+    return () => {
+      if (loadMore.current === more) loadMore.current = null;
+    };
+  }, [loadMore, total]);
+  const rows = all.slice(0, limit);
   return (
     <View style={{ paddingHorizontal: padding - 8 }}>
       {byWorkspace.map((group) => (
@@ -686,6 +703,11 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
     [updateQuery],
   );
   const count = useUnackedAgents().length;
+  // The all-tabs list shows its next page when scrolled within this distance of the end.
+  const loadMore = useRef<(() => void) | null>(null);
+  const onScroll = ({ nativeEvent: e }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (e.layoutMeasurement.height + e.contentOffset.y >= e.contentSize.height - 200) loadMore.current?.();
+  };
   return (
     <View style={{ height: Math.round(height * 0.7) }}>
       <View ref={focusSink} focusable accessible={false} style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} />
@@ -726,13 +748,13 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
         <AckAllButton theme={theme} />
       </View>
       <NumberKeys.Provider value={numberKeys}>
-        <ScrollView style={{ flex: 1 }}>
+        <ScrollView style={{ flex: 1 }} onScroll={onScroll} scrollEventThrottle={100}>
           {query ? (
-            <AllTabsList theme={theme} padding={8} onOpened={onOpened} projectQuery={query} />
+            <AllTabsList key="search" theme={theme} padding={8} onOpened={onOpened} projectQuery={query} loadMore={loadMore} />
           ) : view === "unacked" ? (
             <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} hideHeader />
           ) : (
-            <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
+            <AllTabsList key="tabs" theme={theme} padding={8} onOpened={onOpened} loadMore={loadMore} />
           )}
         </ScrollView>
       </NumberKeys.Provider>
