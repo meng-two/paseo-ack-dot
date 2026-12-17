@@ -21,7 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
-import { allowAltClicks, captureDigitKeys, captureTabKey, loadPref, savePref } from "./web";
+import { allowAltClicks, captureDigitKeys, captureTabKey, captureTyping, loadPref, savePref } from "./web";
 
 export const SCREEN_ID = "unacked";
 export const OPEN_ACTION_ID = "open-unacked";
@@ -522,10 +522,24 @@ const ALL_TABS_LIMIT = 10;
 
 /**
  * Every open agent tab, ungrouped, most recently active first. A workspace with no known layout on
- * this client contributes all its agents.
+ * this client contributes all its agents. `projectQuery` keeps only agents whose project name
+ * contains it (case-insensitive).
  */
-function AllTabsList({ theme, padding, onOpened }: { theme: PluginTheme; padding: number; onOpened?(): void }) {
+function AllTabsList({
+  theme,
+  padding,
+  onOpened,
+  projectQuery,
+}: {
+  theme: PluginTheme;
+  padding: number;
+  onOpened?(): void;
+  projectQuery?: string;
+}) {
   const refs = useAgents({ where: (agent) => !agent.background, orderBy: lastActivityFirst });
+  const needle = projectQuery?.toLowerCase() ?? "";
+  const matching = useWorkspaces({ where: (w) => w.projectDisplayName.toLowerCase().includes(needle) });
+  const matchingIds = new Set(matching.map((w) => w.id));
   const byWorkspace = useAgents({ where: (agent) => !agent.background, groupBy: (agent) => agent.workspaceId });
   const workspaceOf = new Map(byWorkspace.flatMap((group) => group.items.map((ref) => [ref.id, group.key] as const)));
   const [tabsOf, setTabsOf] = useState<Readonly<Record<string, readonly string[]>>>({});
@@ -539,6 +553,7 @@ function AllTabsList({ theme, padding, onOpened }: { theme: PluginTheme; padding
       const tabs = tabsOf[workspaceOf.get(ref.id) ?? ""];
       return !tabs || tabs.length === 0 || tabs.includes(ref.id);
     })
+    .filter((ref) => !needle || matchingIds.has(workspaceOf.get(ref.id) ?? ""))
     .slice(0, ALL_TABS_LIMIT);
   return (
     <View style={{ paddingHorizontal: padding - 8 }}>
@@ -608,6 +623,27 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
   // Number keys open the row with that label in the current view.
   const [numberKeys] = useState(() => new Map<number, () => void>());
   useEffect(() => captureDigitKeys((n) => numberKeys.get(n)?.()), [numberKeys]);
+  // A non-digit key starts a project-name search over all tabs; erasing it all returns to the view.
+  const [query, setQuery] = useState("");
+  const queryRef = useRef("");
+  useEffect(() => {
+    const update = (next: string) => {
+      queryRef.current = next;
+      setQuery(next);
+    };
+    return captureTyping(
+      (char) => {
+        if (char === " " && queryRef.current === "") return false;
+        update(queryRef.current + char);
+        return true;
+      },
+      () => {
+        if (queryRef.current === "") return false;
+        update(queryRef.current.slice(0, -1));
+        return true;
+      },
+    );
+  }, []);
   const count = useUnackedAgents().length;
   // The modal focuses its close button on open, where Space would close it. Move focus to an
   // invisible spot inside the modal: focus outside it makes the modal take the first Tab back.
@@ -620,9 +656,13 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
     <View style={{ height: Math.round(height * 0.7) }}>
       <View ref={focusSink} focusable accessible={false} style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingBottom: 10 }}>
-        <Segment theme={theme} label={`미확인 완료 ${count}`} active={view === "unacked"} onPress={() => setView("unacked")} />
-        <Segment theme={theme} label="모든 탭" active={view === "tabs"} onPress={() => setView("tabs")} />
-        {view === "unacked" ? (
+        <Segment theme={theme} label={`미확인 완료 ${count}`} active={!query && view === "unacked"} onPress={() => setView("unacked")} />
+        <Segment theme={theme} label="모든 탭" active={!query && view === "tabs"} onPress={() => setView("tabs")} />
+        {query ? (
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
+            프로젝트: {query}
+          </Text>
+        ) : view === "unacked" ? (
           <TextButton
             theme={theme}
             label={flat === "flat" ? "묶어 보기" : "펼쳐 보기"}
@@ -636,7 +676,9 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
       </View>
       <NumberKeys.Provider value={numberKeys}>
         <ScrollView style={{ flex: 1 }}>
-          {view === "unacked" ? (
+          {query ? (
+            <AllTabsList theme={theme} padding={8} onOpened={onOpened} projectQuery={query} />
+          ) : view === "unacked" ? (
             <UnackedList theme={theme} padding={8} onOpened={onOpened} flat={flat === "flat"} hideHeader />
           ) : (
             <AllTabsList theme={theme} padding={8} onOpened={onOpened} />
