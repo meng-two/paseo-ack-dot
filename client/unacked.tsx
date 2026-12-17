@@ -23,7 +23,13 @@ import {
   ActivityIndicator,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  Pressable, Text, TextInput, View, useWindowDimensions, type View as RNView } from "react-native";
+  Pressable,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+  type View as RNView,
+} from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
 import { fuzzyScore } from "./fuzzy";
 import { allowAltClicks, captureDigitKeys, captureTabKey, captureTyping, loadPref, savePref } from "./web";
