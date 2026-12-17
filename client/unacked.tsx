@@ -19,7 +19,7 @@ import {
 import { ComposerPill, Modal, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View, useWindowDimensions, type View as RNView } from "react-native";
+import { ActivityIndicator, Pressable, Text, TextInput, View, useWindowDimensions, type View as RNView } from "react-native";
 import { DONE_KEY, doneAt } from "../shared/keys";
 import { allowAltClicks, captureDigitKeys, captureTabKey, captureTyping, loadPref, savePref } from "./web";
 
@@ -623,28 +623,6 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
   // Number keys open the row with that label in the current view.
   const [numberKeys] = useState(() => new Map<number, () => void>());
   useEffect(() => captureDigitKeys((n) => numberKeys.get(n)?.()), [numberKeys]);
-  // A non-digit key starts a project-name search over all tabs; erasing it all returns to the view.
-  const [query, setQuery] = useState("");
-  const queryRef = useRef("");
-  useEffect(() => {
-    const update = (next: string) => {
-      queryRef.current = next;
-      setQuery(next);
-    };
-    return captureTyping(
-      (char) => {
-        if (char === " " && queryRef.current === "") return false;
-        update(queryRef.current + char);
-        return true;
-      },
-      () => {
-        if (queryRef.current === "") return false;
-        update(queryRef.current.slice(0, -1));
-        return true;
-      },
-    );
-  }, []);
-  const count = useUnackedAgents().length;
   // The modal focuses its close button on open, where Space would close it. Move focus to an
   // invisible spot inside the modal: focus outside it makes the modal take the first Tab back.
   const focusSink = useRef<RNView>(null);
@@ -652,6 +630,27 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
     const timer = setTimeout(() => focusSink.current?.focus(), 50);
     return () => clearTimeout(timer);
   }, []);
+  // A non-digit key starts a project-name search over all tabs in a text field; emptying the field
+  // returns to the view.
+  const [query, setQuery] = useState("");
+  const queryRef = useRef("");
+  const queryInput = useRef<TextInput>(null);
+  const updateQuery = useCallback((next: string) => {
+    queryRef.current = next;
+    setQuery(next);
+    if (next === "") setTimeout(() => focusSink.current?.focus(), 0);
+  }, []);
+  useEffect(
+    () =>
+      captureTyping((char) => {
+        if (char === " " && queryRef.current === "") return false;
+        updateQuery(queryRef.current + char);
+        setTimeout(() => queryInput.current?.focus(), 0);
+        return true;
+      }),
+    [updateQuery],
+  );
+  const count = useUnackedAgents().length;
   return (
     <View style={{ height: Math.round(height * 0.7) }}>
       <View ref={focusSink} focusable accessible={false} style={{ position: "absolute", width: 0, height: 0, opacity: 0 }} />
@@ -659,9 +658,26 @@ function ModalBody({ theme, onOpened }: { theme: PluginTheme; onOpened(): void }
         <Segment theme={theme} label={`미확인 완료 ${count}`} active={!query && view === "unacked"} onPress={() => setView("unacked")} />
         <Segment theme={theme} label="모든 탭" active={!query && view === "tabs"} onPress={() => setView("tabs")} />
         {query ? (
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}>
-            프로젝트: {query}
-          </Text>
+          <>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>프로젝트:</Text>
+            <TextInput
+              ref={queryInput}
+              autoFocus
+              value={query}
+              onChangeText={updateQuery}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                paddingHorizontal: 6,
+                paddingVertical: 3,
+                borderRadius: 5,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                color: theme.colors.foreground,
+                fontSize: theme.fontSize?.sm ?? 12,
+              }}
+            />
+          </>
         ) : view === "unacked" ? (
           <TextButton
             theme={theme}

@@ -2,6 +2,7 @@ import { Platform } from "react-native";
 
 interface KeyEventLike {
   key: string;
+  target: unknown;
   code: string;
   shiftKey: boolean;
   ctrlKey: boolean;
@@ -54,25 +55,24 @@ export function captureDigitKeys(onDigit: (n: number) => void): () => void {
 }
 
 /**
- * Web only: printable characters typed without Ctrl/Alt/Meta go to `onChar`, Backspace to
- * `onBackspace`. A key is swallowed only when its handler returns true. Digits are never passed;
- * they belong to captureDigitKeys.
+ * Web only: printable characters typed without Ctrl/Alt/Meta outside text fields go to `onChar`.
+ * A key is swallowed only when `onChar` returns true. Digits are never passed; they belong to
+ * captureDigitKeys.
  */
-export function captureTyping(onChar: (char: string) => boolean, onBackspace: () => boolean): () => void {
+export function captureTyping(onChar: (char: string) => boolean): () => void {
   if (Platform.OS !== "web") return () => {};
   const target = globalThis as unknown as KeyTarget;
   const listener = (event: KeyEventLike) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    let handled: boolean;
-    if (event.key === "Backspace") handled = onBackspace();
-    else if (
+    const tag = (event.target as { tagName?: string } | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (
       event.key.length !== 1 ||
       /[0-9]/.test(event.key) ||
       (!event.shiftKey && /^(?:Digit|Numpad)[0-9]$/.test(event.code))
     )
       return;
-    else handled = onChar(event.key);
-    if (!handled) return;
+    if (!onChar(event.key)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   };
