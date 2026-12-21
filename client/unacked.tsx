@@ -30,7 +30,7 @@ import {
   useWindowDimensions,
   type View as RNView,
 } from "react-native";
-import { DONE_KEY, doneAt } from "../shared/keys";
+import { DONE_KEY, LAST_DONE_KEY, doneAt, lastDoneAt } from "../shared/keys";
 import { fuzzyScore } from "./fuzzy";
 import { allowAltClicks, captureDigitKeys, captureTabKey, captureTyping, loadPref, savePref } from "./web";
 
@@ -69,6 +69,26 @@ export function ack(paseo: AckablePaseo, agent: string | AgentRef) {
     .ref(agent)
     .setMetadata({ [DONE_KEY]: null })
     .catch((error: unknown) => console.error("[paseo-ack-dot] ack failed", error));
+}
+
+/**
+ * Time shown for an agent: its last completion, whether acknowledged or not, so toggling the
+ * acknowledgement never moves it; last activity while running or when no completion is recorded.
+ */
+function shownTime(agent: PluginAgentSnapshot): string {
+  const at = doneAt(agent.metadata);
+  if (at) return at;
+  if (agent.status === "running") return agent.lastActivityAt;
+  return lastDoneAt(agent.metadata) ?? agent.lastActivityAt;
+}
+
+/** Puts an acknowledged agent back in the unacked list (orange), keeping its shown time. */
+function unack(paseo: AckablePaseo, agent: PluginAgentSnapshot) {
+  const at = shownTime(agent);
+  return paseo.agents
+    .ref(agent.id)
+    .setMetadata({ [DONE_KEY]: at, [LAST_DONE_KEY]: at })
+    .catch((error: unknown) => console.error("[paseo-ack-dot] unack failed", error));
 }
 
 function since(iso: string): string {
@@ -234,8 +254,9 @@ const NumberKeys = createContext<Map<number, () => void> | null>(null);
 const MAX_NUMBER = 10;
 
 /**
- * Row: press to open the agent, "확인" to acknowledge. The dot and "확인" show only while the agent
- * is unacknowledged; the time is when it finished, or its last activity once acknowledged. `showProject` puts the project name on the right for ungrouped lists;
+ * Row: press to open the agent, "확인" to acknowledge, "검토 대기" (finished, acknowledged agents) to
+ * mark it unacknowledged again. The dot shows only while unacknowledged; the time is its last
+ * completion either way (see shownTime). `showProject` puts the project name on the right for ungrouped lists;
  * `showRunning` puts a spinner in the dot's place while the agent works.
  */
 function Row({
@@ -318,7 +339,7 @@ function Row({
           ) : null}
         </View>
         <Text style={{ flexShrink: 0, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
-          {since(at ?? agent.lastActivityAt)}
+          {since(shownTime(agent))}
         </Text>
         {showProject && project ? (
           <Text numberOfLines={1} style={{ maxWidth: "40%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
@@ -326,7 +347,11 @@ function Row({
           </Text>
         ) : null}
       </Pressable>
-      {at ? <TextButton theme={theme} label="확인" onPress={() => void ack(paseo, agentRef)} /> : null}
+      {at ? (
+        <TextButton theme={theme} label="확인" onPress={() => void ack(paseo, agentRef)} />
+      ) : agent.status !== "running" ? (
+        <TextButton theme={theme} label="검토 대기" onPress={() => void unack(paseo, agent)} />
+      ) : null}
     </View>
   );
 }
@@ -334,7 +359,7 @@ function Row({
 /** Neighbours this far apart in time get a vertical ellipsis between them (ming_helper LIST_GAP_S). */
 const LIST_GAP_MS = 3 * 3600 * 1000;
 
-const activityTime = (agent: PluginAgentSnapshot) => agent.lastActivityAt;
+const activityTime = shownTime;
 const doneTime = (agent: PluginAgentSnapshot) => doneAt(agent.metadata);
 
 /** "⋮" between two time-ordered rows whose times are at least LIST_GAP_MS apart; else nothing. */
@@ -558,7 +583,7 @@ const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
   a !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
 
 const lastActivityFirst = (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
-  b.lastActivityAt.localeCompare(a.lastActivityAt);
+  shownTime(b).localeCompare(shownTime(a));
 
 /** Rows shown at first, and added each time the list is scrolled to its end. */
 const ALL_TABS_PAGE = 20;
