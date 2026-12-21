@@ -50,6 +50,16 @@ function Dot({ size }: PluginIconProps) {
   );
 }
 
+/** Unlit dot: hollow ring in the indicator color. */
+function OffDot({ size }: PluginIconProps) {
+  const d = Math.round(size * 0.75);
+  return (
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: d, height: d, borderRadius: d / 2, borderWidth: 1.5, borderColor: DOT_COLOR, opacity: 0.6 }} />
+    </View>
+  );
+}
+
 const isUnacked = (agent: PluginAgentSnapshot) => !agent.background && doneAt(agent.metadata) !== null;
 
 const newestFirst = (a: PluginAgentSnapshot, b: PluginAgentSnapshot) =>
@@ -117,14 +127,17 @@ export function WorkspaceBadge({ workspaceId }: PluginWorkspaceRowBadgeItemProps
 /** Above the composer of an unacknowledged agent; press to acknowledge. */
 export function AckPill({ agentId }: PluginComposerPillItemProps) {
   const paseo = usePaseo();
-  const at = useAgent(agentId, (agent) => doneAt(agent.metadata));
-  if (!at) return null;
-  return (
+  const agent = useAgent(agentId);
+  if (!agent || agent.status === "running") return null;
+  const at = doneAt(agent.metadata);
+  return at ? (
+    <ComposerPill icon={Dot} label={`완료 ${since(at)} · 확인`} title="완료 표시 끄기" onPress={() => ack(paseo, agentId)} />
+  ) : (
     <ComposerPill
-      icon={Dot}
-      label={`완료 ${since(at)} · 확인`}
-      title="완료 표시 끄기"
-      onPress={() => ack(paseo, agentId)}
+      icon={OffDot}
+      label={`완료 ${since(shownTime(agent))} · 검토 대기`}
+      title="완료 표시 다시 켜기"
+      onPress={() => unack(paseo, agent)}
     />
   );
 }
